@@ -142,3 +142,12 @@ def test_settings_from_env():
     with pytest.raises(ValueError):
         settings(CHOTTA_EFFORT_WRITER="ludicrous")
     assert dataclasses.replace(s, trace_dir="x").trace_dir == "x"
+
+
+def test_deadline_from_env():
+    assert settings().deadline == 225.0
+    assert settings(CHOTTA_DEADLINE="90").deadline == 90.0
+    assert settings(CHOTTA_DEADLINE="off").deadline is None
+    assert settings(CHOTTA_DEADLINE="0").deadline is None
+    with pytest.raises(ValueError, match="CHOTTA_DEADLINE"):
+        settings(CHOTTA_DEADLINE="soon")

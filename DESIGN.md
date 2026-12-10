@@ -82,6 +82,20 @@ The tool exposes one argument that matters (`premise`). Progress messages are pa
 
 MCP sampling was rejected as a backend: it is deprecated in the 2026-07-28 spec, Claude Code never supported it, and a client that shows sampling requests to the user would put the whole engine on screen. The server calls the Claude API directly.
 
+## Over HTTP
+
+The same server, the same single tool, served as Streamable HTTP at `/mcp` for Claude's connectors.
+
+**Stateless.** Every request stands alone: no session table, so a redeploy, a restart or a second instance loses nothing. Answers stream as server-sent events with a keep-alive ping every 15 seconds, so a minute of thinking never looks like a dead connection to a proxy. Progress rides the same stream. Clients on the 2025-11-25 protocol and on 2026-07-28 both work; the tests run each against a real socket.
+
+**A token, in a header.** The endpoint spends its operator's API credits, so off the local machine it demands `CHOTTA_TOKEN`: as `Authorization: Bearer`, a bare `Authorization` value, or `X-API-Key`, compared in constant time. Anything else at `/mcp` gets 401. The token is never accepted in the URL: Claude's connector docs say not to, the MCP spec forbids access tokens in query strings, and URLs land in access logs. On a non-loopback address the server refuses to start without a token at all. Without a token on localhost, the SDK's Host check blocks DNS rebinding; with a token that check is off, because the token does its job and tunnels rewrite the Host header.
+
+**A clock.** Connectors allow 240 seconds per tool call. The run gives itself 225. Within 45 seconds of that it ships the draft as repaired by rule instead of asking for a revision; past it, the call ends with one plain line rather than a silent client timeout.
+
+**Still hidden.** The front page says what it is and where the endpoint lives, `/health` says `ok`, the server header is off, and the access log sees paths and status codes but never the token.
+
+**Not built.** The 2026-07-28 tasks extension would let a deep run outlive 240 seconds on the surfaces that support it, and OAuth would give each person their own sign-in. Neither is needed for one person's connector; both are the next step if it becomes more than that.
+
 ## The critique
 
 The user asked for this not to be gentle.
@@ -104,4 +118,8 @@ The user asked for this not to be gentle.
 
 ## Not yet verified
 
-No API key was available where this was built, so no live run has happened. Every stage is exercised offline by a scripted stand-in; the prompts have not met a real model. Latency and cost are estimates from token budgets. The first traces (`CHOTTA_TRACE_DIR`) will show where the prompts need tuning: watch for positions that ignore their ceiling (marked tame), a causal review that cuts too deep (the engine readmits the three soundest claims when fewer than two survive) and drafts that need the revision pass.
+No API key was available where this was built, so no live run has happened. Every stage is exercised offline by a scripted stand-in; the prompts have not met a real model. Latency and cost are estimates from token budgets.
+
+What is verified: the full act end to end with the stand-in, over stdio and over HTTP on a real socket with the MCP SDK's own client; the real SDK's request shape against a mock network, and a real 401 from the API with a fake key; the HTTP entry point and the Docker image run the way Render runs them (injected `PORT`, no token: refuses to start; token: 401 without it, a clean answer with it). One caveat on the image: this sandbox re-signs TLS, so the test build trusted the sandbox's CA for `pip`. The committed Dockerfile carries no such change and needs none on a normal host.
+
+The first traces (`CHOTTA_TRACE_DIR`) will show where the prompts need tuning: watch for positions that ignore their ceiling (marked tame), a causal review that cuts too deep (the engine readmits the three soundest claims when fewer than two survive), drafts that need the revision pass, and how close a standard run comes to the 225-second clock.

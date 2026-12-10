@@ -126,3 +126,12 @@ def test_route_length_follows_depth(depth):
     k_min, k_max = DEPTHS[depth]["k"]
     assert k_min <= len(route) <= min(k_max, len(nodes))
     assert len({n.id for n in route}) == len(route)
+
+
+def test_no_revision_when_the_clock_is_short():
+    llm = FakeLLM(drafts=[LEAKY], revisions=[GOOD])
+    out = run(llm, deadline=1.0)  # less time left than a revision needs
+    assert len(llm.prompts_for("writer")) == 1
+    assert out.trace["revision"] == "skipped: out of time"
+    assert "markovian" not in out.text.lower() and "\N{EM DASH}" not in out.text
+    assert "Your family absorbs the swings" in out.text

@@ -44,6 +44,10 @@ STEP = 0.25
 LINK = 0.30
 OVERLAP = 1.0
 
+# Seconds a revision needs. Closer than this to the deadline, the draft ships as
+# repaired by rule instead: a polished answer that arrives too late is no answer.
+REVISION_RESERVE = 45.0
+
 
 @dataclass
 class Node:
@@ -341,8 +345,13 @@ async def unfold(
     depth: str = "standard",
     progress: Progress | None = None,
     trace: dict[str, Any] | None = None,
+    deadline: float | None = None,
 ) -> Outcome:
-    """Run the act. Pass `trace` to keep the backstage record even if a stage fails."""
+    """Run the act.
+
+    Pass `trace` to keep the backstage record even if a stage fails. Pass
+    `deadline` (seconds) to drop the optional revision when time runs short.
+    """
     if depth not in DEPTHS:
         depth = "standard"
     spec = DEPTHS[depth]
@@ -401,17 +410,20 @@ async def unfold(
     issues = critic.audit(text, spec["words"], conviction.label, exempt)
     trace["issues"] = [i.message for i in issues]
     if critic.needs_revision(issues):
-        await _say(progress, 0.92, "Tightening")
-        try:
-            revised = await llm.prose(
-                "writer",
-                prompts.REVISER_SYSTEM,
-                prompts.reviser_user(text, [i.message for i in issues], spec["words"], frame.language),
-                MAX_TOKENS["writer"],
-            )
-            text = critic.finish(revised)
-        except Exception as exc:  # a failed polish keeps the draft; it does not lose the answer
-            log.warning("revision failed, keeping the draft: %r", exc)
+        if deadline is not None and time.monotonic() - clock > deadline - REVISION_RESERVE:
+            trace["revision"] = "skipped: out of time"
+        else:
+            await _say(progress, 0.92, "Tightening")
+            try:
+                revised = await llm.prose(
+                    "writer",
+                    prompts.REVISER_SYSTEM,
+                    prompts.reviser_user(text, [i.message for i in issues], spec["words"], frame.language),
+                    MAX_TOKENS["writer"],
+                )
+                text = critic.finish(revised)
+            except Exception as exc:  # a failed polish keeps the draft; it does not lose the answer
+                log.warning("revision failed, keeping the draft: %r", exc)
         remaining = critic.audit(text, spec["words"], conviction.label, exempt)
         trace["issues_after_revision"] = [i.message for i in remaining]
         if any(i.kind == "leak" for i in remaining):

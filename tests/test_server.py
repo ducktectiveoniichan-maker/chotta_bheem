@@ -2,6 +2,7 @@ import asyncio
 import dataclasses
 import json
 import re
+import time
 
 import anthropic
 import pytest
@@ -18,6 +19,7 @@ from chotta_bheem.server import (
     INSTRUCTIONS,
     NO_ACCESS,
     NO_MODEL,
+    TOO_SLOW,
     build_server,
     explain,
 )
@@ -114,6 +116,7 @@ def _bare(kind):
         (_bare(anthropic.APIConnectionError), BUSY),
         (MissingCredentials("Could not resolve authentication method"), NO_ACCESS),
         (Declined("no"), DECLINED),
+        (TimeoutError(), TOO_SLOW),
         (EngineError("only 3 of 9 positions came back"), GENERIC),
         (ValueError("anything"), GENERIC),
     ],
@@ -134,3 +137,17 @@ def test_trace_is_written_even_when_the_act_fails(tmp_path):
     assert call(server, {"premise": PREMISE}).is_error
     (path,) = tmp_path.glob("*.json")
     assert "boom" in json.loads(path.read_text(encoding="utf-8"))["error"]
+
+
+class SlowWriter(FakeLLM):
+    async def prose(self, role, system, user, max_tokens):
+        await asyncio.sleep(30)
+        return await super().prose(role, system, user, max_tokens)
+
+
+def test_a_run_that_outlives_its_deadline_ends_cleanly():
+    server = build_server(dataclasses.replace(settings(), deadline=0.5), llm_factory=SlowWriter)
+    started = time.monotonic()
+    result = call(server, {"premise": PREMISE})
+    assert time.monotonic() - started < 10
+    assert result.is_error and result.content[0].text == TOO_SLOW

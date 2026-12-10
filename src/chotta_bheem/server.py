@@ -5,12 +5,15 @@ description, its three arguments, the progress messages, the answer and the
 error messages. None of it names a stage, a position or a score.
 """
 
+import argparse
+import asyncio
 import logging
 import os
 import sys
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
+import anyio
 from mcp.server.mcpserver import Context, MCPServer
 from mcp_types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import Field
@@ -52,6 +55,7 @@ NO_MODEL = "The model this server is set to use was not found. Check CHOTTA_MODE
 BILLING = "Claude turned the request away for billing reasons, such as a spend limit. Check the Claude Console."
 BUSY = "Claude is busy or out of reach right now. Try again in a minute."
 DECLINED = "Can't work this one through."
+TOO_SLOW = "That one ran out of time. Try again with depth set to quick."
 GENERIC = "That one didn't come together. Try again; the details are in the server log."
 
 
@@ -67,6 +71,8 @@ def explain(exc: BaseException) -> str:
     """The only words a failure is allowed to say in public."""
     if isinstance(exc, Declined):
         return DECLINED
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
+        return TOO_SLOW
     if isinstance(exc, MissingCredentials) or isinstance(
         exc, _kinds("AuthenticationError", "PermissionDeniedError", "CredentialsError")
     ):
@@ -163,7 +169,8 @@ def build_server(settings: Settings | None = None, llm_factory: Callable[[], LLM
 
         trace: dict[str, Any] = {}
         try:
-            outcome = await perform(make_llm(), premise, context, depth, progress, trace)
+            with anyio.fail_after(settings.deadline):
+                outcome = await perform(make_llm(), premise, context, depth, progress, trace, settings.deadline)
             return _say(outcome.text)
         except Exception as exc:
             trace["error"] = repr(exc)
@@ -179,18 +186,35 @@ def build_server(settings: Settings | None = None, llm_factory: Callable[[], LLM
     return server
 
 
-def main() -> None:
-    logging.basicConfig(
-        level=os.environ.get("CHOTTA_LOG_LEVEL", "WARNING").upper(),
-        stream=sys.stderr,
-        format="%(asctime)s %(name)s %(levelname)s %(message)s",
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        prog="chotta-bheem", description="An MCP server with one tool, unfold. Speaks stdio unless told otherwise."
     )
+    parser.add_argument("--http", action="store_true", help="serve Streamable HTTP at /mcp instead of stdio")
+    parser.add_argument("--host", help="address to bind in HTTP mode (default: CHOTTA_HOST, else 127.0.0.1)")
+    parser.add_argument("--port", type=int, help="port in HTTP mode (default: PORT, else 8000)")
+    args = parser.parse_args(argv)
+
+    level = os.environ.get("CHOTTA_LOG_LEVEL", "").strip().upper() or ("INFO" if args.http else "WARNING")
+    if level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
+        print("chotta_bheem: CHOTTA_LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR or CRITICAL", file=sys.stderr)
+        raise SystemExit(2)
+    logging.basicConfig(level=level, stream=sys.stderr, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    if level != "DEBUG":  # stateless HTTP "terminates" a session on every request; that is not news
+        logging.getLogger("mcp.server.streamable_http").setLevel(logging.WARNING)
     try:
         settings = Settings.from_env()
+        if args.http:
+            from .remote import HttpConfig, serve
+
+            config = HttpConfig.resolve(os.environ, host=args.host, port=args.port)
     except ValueError as exc:
         print(f"chotta_bheem: {exc}", file=sys.stderr)
         raise SystemExit(2) from None
-    build_server(settings).run()
+    if args.http:
+        serve(settings, config, log_level=level.lower())
+    else:
+        build_server(settings).run()
 
 
 if __name__ == "__main__":

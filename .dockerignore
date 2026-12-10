@@ -1,0 +1,15 @@
+.git
+.gitignore
+.pytest_cache
+**/__pycache__
+**/*.egg-info
+.venv
+venv
+build
+dist
+tests
+traces
+DESIGN.md
+render.yaml
+Dockerfile
+.dockerignore

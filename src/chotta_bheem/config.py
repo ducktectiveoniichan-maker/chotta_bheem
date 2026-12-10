@@ -23,6 +23,23 @@ DEPTHS = {
 }
 
 
+# Claude's connectors give a tool call 240 seconds. Finish, or fail cleanly, inside that.
+DEFAULT_DEADLINE = 225.0
+
+
+def _deadline(raw: str) -> float | None:
+    raw = raw.strip().lower()
+    if not raw:
+        return DEFAULT_DEADLINE
+    if raw in {"0", "off", "none"}:
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ValueError("CHOTTA_DEADLINE must be a number of seconds, or off") from None
+    return value if value > 0 else None
+
+
 @dataclass(frozen=True)
 class Settings:
     models: Mapping[str, str]
@@ -31,6 +48,7 @@ class Settings:
     timeout: float = 180.0
     concurrency: int = 9
     trace_dir: str | None = None
+    deadline: float | None = DEFAULT_DEADLINE
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -50,4 +68,5 @@ class Settings:
             timeout=float(env.get("CHOTTA_TIMEOUT", "") or 180.0),
             concurrency=max(1, int(env.get("CHOTTA_CONCURRENCY", "") or 9)),
             trace_dir=env.get("CHOTTA_TRACE_DIR", "").strip() or None,
+            deadline=_deadline(env.get("CHOTTA_DEADLINE", "")),
         )
