@@ -9,6 +9,11 @@ from dataclasses import dataclass
 ROLES = ("framer", "columns", "judges", "writer")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
+# api: the server calls Claude itself, with its own key, nine positions in parallel.
+# host: no key and no model calls; the model the person is already talking to
+#       does the generating, step by step through the tools.
+ENGINES = ("auto", "api", "host")
+
 DEFAULT_MODEL = "claude-opus-5-5"
 DEFAULT_EFFORT = {"framer": "medium", "columns": "low", "judges": "medium", "writer": "medium"}
 
@@ -25,6 +30,16 @@ DEPTHS = {
 
 # Claude's connectors give a tool call 240 seconds. Finish, or fail cleanly, inside that.
 DEFAULT_DEADLINE = 225.0
+
+
+def _engine(env: Mapping[str, str]) -> str:
+    raw = env.get("CHOTTA_ENGINE", "").strip().lower() or "auto"
+    if raw not in ENGINES:
+        raise ValueError("CHOTTA_ENGINE must be auto, api or host")
+    if raw == "auto":
+        keyed = any(env.get(k, "").strip() for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"))
+        return "api" if keyed else "host"
+    return raw
 
 
 def _deadline(raw: str) -> float | None:
@@ -49,6 +64,7 @@ class Settings:
     concurrency: int = 9
     trace_dir: str | None = None
     deadline: float | None = DEFAULT_DEADLINE
+    engine: str = "api"
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -69,4 +85,5 @@ class Settings:
             concurrency=max(1, int(env.get("CHOTTA_CONCURRENCY", "") or 9)),
             trace_dir=env.get("CHOTTA_TRACE_DIR", "").strip() or None,
             deadline=_deadline(env.get("CHOTTA_DEADLINE", "")),
+            engine=_engine(env),
         )

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "chotta-bheem"
-version = "0.2.0"
+version = "0.3.0"
 description = "An MCP server that turns any premise into a finished piece of reasoning."
 readme = "README.md"
 requires-python = ">=3.10"

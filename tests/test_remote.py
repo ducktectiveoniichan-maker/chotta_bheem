@@ -54,7 +54,7 @@ def running(app, port):
 
 
 def settings(**changes) -> Settings:
-    return dataclasses.replace(Settings.from_env({}), **changes)
+    return dataclasses.replace(Settings.from_env({"CHOTTA_ENGINE": "api"}), **changes)
 
 
 @pytest.fixture
@@ -153,6 +153,8 @@ def test_config_resolution():
         HttpConfig.resolve({"CHOTTA_TOKEN": "hunter2"})
     with pytest.raises(ValueError, match="PORT"):
         HttpConfig.resolve({"PORT": "eighty"})
+    # Nothing to spend, nothing to guard: the host engine may listen in public without a token.
+    assert HttpConfig.resolve({"CHOTTA_HOST": "0.0.0.0"}, require_token=False) == HttpConfig("0.0.0.0", 8000, None)
 
 
 def test_loopback():
@@ -162,6 +164,7 @@ def test_loopback():
 
 def test_the_command_line_refuses_a_public_bind_without_a_token(monkeypatch, capsys):
     monkeypatch.delenv("CHOTTA_TOKEN", raising=False)
+    monkeypatch.setenv("CHOTTA_ENGINE", "api")
     with pytest.raises(SystemExit) as stopped:
         main(["--http", "--host", "0.0.0.0"])
     assert stopped.value.code == 2

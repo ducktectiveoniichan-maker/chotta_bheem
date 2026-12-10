@@ -1,6 +1,8 @@
-# Render Blueprint: one web service, built from the Dockerfile.
-# On creation Render asks for ANTHROPIC_API_KEY and generates CHOTTA_TOKEN;
-# both then live in the service's Environment tab.
+# Render Blueprint: one web service, built from the Dockerfile, on the free plan.
+# CHOTTA_ENGINE=host: the server makes no model calls (the Claude that calls it
+# does the thinking), so it needs no API key and no token.
+# For the API engine, set CHOTTA_ENGINE to api and add ANTHROPIC_API_KEY and
+# CHOTTA_TOKEN in the service's Environment tab.
 services:
   - type: web
     name: chotta-bheem
@@ -9,7 +11,5 @@ services:
     dockerfilePath: ./Dockerfile
     healthCheckPath: /health
     envVars:
-      - key: ANTHROPIC_API_KEY
-        sync: false
-      - key: CHOTTA_TOKEN
-        generateValue: true
+      - key: CHOTTA_ENGINE
+        value: host

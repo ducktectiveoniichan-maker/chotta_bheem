@@ -52,7 +52,7 @@ class Stake(BaseModel):
 
 class ColumnReport(BaseModel):
     candidates: list[Candidate]
-    chosen: int = Field(description="Index into candidates of the one developed below.")
+    chosen: int = Field(description="Index into candidates, counting from 0, of the one developed below.")
     claim: str = Field(description="The chosen insight in two to four plain, concrete sentences.")
     anchors: list[str] = Field(description="Checkable facts or cases the claim relies on, zero to three.")
     gains: list[Stake] = Field(description="Up to two players who win if the claim holds.")

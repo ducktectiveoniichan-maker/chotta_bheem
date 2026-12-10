@@ -29,7 +29,7 @@ NEUTRAL = {"Reading the premise", "Turning it over", "Weighing it", "Writing", "
 
 
 def settings(tmp_path=None) -> Settings:
-    return dataclasses.replace(Settings.from_env({}), trace_dir=str(tmp_path) if tmp_path else None)
+    return dataclasses.replace(Settings.from_env({"CHOTTA_ENGINE": "api"}), trace_dir=str(tmp_path) if tmp_path else None)
 
 
 def call(server, args, progress=None):

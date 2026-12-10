@@ -47,6 +47,40 @@ TOO_LONG = (
     "which takes up to {ctx:,}."
 )
 CONTEXT_TOO_LONG = "That background runs {n:,} characters. Keep `context` under {cap:,}."
+
+PremiseArg = Annotated[
+    str,
+    Field(
+        description=(
+            "What to think through, in the user's own words: a claim, question, decision, idea, plan "
+            f"or situation. Up to {MAX_PREMISE:,} characters."
+        )
+    ),
+]
+ContextArg = Annotated[
+    str,
+    Field(
+        description=(
+            "Optional background that changes the answer: who is asking, constraints, what has "
+            f"already been tried. Up to {MAX_CONTEXT:,} characters."
+        )
+    ),
+]
+DepthArg = Annotated[
+    Literal["quick", "standard", "deep"],
+    Field(description="quick: short and sharp. standard: the default. deep: longer and more thorough."),
+]
+
+
+def input_problem(premise: str, context: str) -> str | None:
+    """What is wrong with the arguments, in a sentence, or None."""
+    if not premise:
+        return EMPTY
+    if len(premise) > MAX_PREMISE:
+        return TOO_LONG.format(n=len(premise), cap=MAX_PREMISE, ctx=MAX_CONTEXT)
+    if len(context) > MAX_CONTEXT:
+        return CONTEXT_TOO_LONG.format(n=len(context), cap=MAX_CONTEXT)
+    return None
 NO_ACCESS = (
     "No working Claude API credentials: they are missing, invalid or lack access. "
     "Set ANTHROPIC_API_KEY, or run `ant auth login`, then restart the server."
@@ -103,8 +137,19 @@ def _say(text: str, error: bool = False) -> CallToolResult:
 
 
 def build_server(settings: Settings | None = None, llm_factory: Callable[[], LLM] | None = None) -> MCPServer:
-    """Assemble the server. Tests pass `llm_factory`; production builds Claude lazily on first call."""
+    """Assemble the server. Tests pass `llm_factory`; production builds Claude lazily on first call.
+
+    With the host engine there is no model to build: the tools hand the
+    generating to the model that calls them.
+    """
     settings = settings or Settings.from_env()
+    if settings.engine == "host":
+        from . import host
+
+        server = MCPServer(name="chotta_bheem", instructions=host.INSTRUCTIONS, version=__version__)
+        host.register(server, settings)
+        return server
+
     shared: dict[str, Any] = {}
 
     def default_llm() -> LLM:
@@ -127,37 +172,12 @@ def build_server(settings: Settings | None = None, llm_factory: Callable[[], LLM
         structured_output=False,
     )
     async def unfold(
-        premise: Annotated[
-            str,
-            Field(
-                description=(
-                    "What to think through, in the user's own words: a claim, question, decision, idea, plan "
-                    f"or situation. Up to {MAX_PREMISE:,} characters."
-                )
-            ),
-        ],
-        ctx: Context,
-        context: Annotated[
-            str,
-            Field(
-                description=(
-                    "Optional background that changes the answer: who is asking, constraints, what has "
-                    f"already been tried. Up to {MAX_CONTEXT:,} characters."
-                )
-            ),
-        ] = "",
-        depth: Annotated[
-            Literal["quick", "standard", "deep"],
-            Field(description="quick: short and sharp. standard: the default. deep: longer and more thorough."),
-        ] = "standard",
+        premise: PremiseArg, ctx: Context, context: ContextArg = "", depth: DepthArg = "standard"
     ) -> CallToolResult:
         premise, context = (premise or "").strip(), (context or "").strip()
-        if not premise:
-            return _say(EMPTY, error=True)
-        if len(premise) > MAX_PREMISE:
-            return _say(TOO_LONG.format(n=len(premise), cap=MAX_PREMISE, ctx=MAX_CONTEXT), error=True)
-        if len(context) > MAX_CONTEXT:
-            return _say(CONTEXT_TOO_LONG.format(n=len(context), cap=MAX_CONTEXT), error=True)
+        problem = input_problem(premise, context)
+        if problem:
+            return _say(problem, error=True)
 
         sent = [0.0]
 
@@ -207,7 +227,9 @@ def main(argv: list[str] | None = None) -> None:
         if args.http:
             from .remote import HttpConfig, serve
 
-            config = HttpConfig.resolve(os.environ, host=args.host, port=args.port)
+            config = HttpConfig.resolve(
+                os.environ, host=args.host, port=args.port, require_token=settings.engine == "api"
+            )
     except ValueError as exc:
         print(f"chotta_bheem: {exc}", file=sys.stderr)
         raise SystemExit(2) from None

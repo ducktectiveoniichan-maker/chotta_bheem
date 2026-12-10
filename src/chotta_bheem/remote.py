@@ -5,9 +5,10 @@ second instance needs no session bookkeeping. Answers stream back as server-sent
 events with a keep-alive ping every 15 seconds, so a minute of thinking does not
 look like a dead connection to the proxies in between.
 
-The endpoint spends its operator's API credits. Anywhere but the local machine
-it demands a token, carried in a header and never in the URL, where it would
-end up in every access log on the way.
+With the API engine the endpoint spends its operator's API credits, so anywhere
+but the local machine it demands a token, carried in a header and never in the
+URL, where it would end up in every access log on the way. The host engine
+makes no model calls and spends nothing, so a token there is optional.
 """
 
 from __future__ import annotations
@@ -56,8 +57,13 @@ class HttpConfig:
     token: str | None = None
 
     @classmethod
-    def resolve(cls, env: Mapping[str, str], host: str | None = None, port: int | None = None) -> HttpConfig:
-        """Flags first, then the environment (CHOTTA_HOST, PORT, CHOTTA_TOKEN), then local defaults."""
+    def resolve(
+        cls, env: Mapping[str, str], host: str | None = None, port: int | None = None, require_token: bool = True
+    ) -> HttpConfig:
+        """Flags first, then the environment (CHOTTA_HOST, PORT, CHOTTA_TOKEN), then local defaults.
+
+        `require_token`: refuse a public address without a token. True whenever the server spends money.
+        """
         host = (host or env.get("CHOTTA_HOST", "") or "127.0.0.1").strip()
         if port is None:
             raw = env.get("PORT", "").strip()
@@ -68,7 +74,7 @@ class HttpConfig:
         if not 0 < port < 65536:
             raise ValueError("PORT must be between 1 and 65535")
         token = env.get("CHOTTA_TOKEN", "").strip() or None
-        if token is None and not is_loopback(host):
+        if token is None and require_token and not is_loopback(host):
             raise ValueError(NEEDS_TOKEN.format(host=host))
         if token is not None and len(token) < MIN_TOKEN:
             raise ValueError(SHORT_TOKEN)
@@ -151,7 +157,12 @@ def serve(settings: Settings, config: HttpConfig, log_level: str = "info") -> No
     import uvicorn
 
     app = build_app(settings, config)
-    note = "token required" if config.token else "no token, so this machine only"
+    if config.token:
+        note = "token required"
+    elif is_loopback(config.host):
+        note = "no token, so this machine only"
+    else:
+        note = "open: no token, and no model calls, so nothing to spend"
     print(f"chotta_bheem: MCP endpoint http://{config.host}:{config.port}{MCP_PATH} ({note})", file=sys.stderr, flush=True)
     uvicorn.run(
         app,

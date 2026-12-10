@@ -13,6 +13,14 @@ premise
 answer
 ```
 
+## Two engines
+
+The diagram above is the API engine: the design as drawn, nine independent calls in parallel on the operator's key.
+
+The host engine exists because a Claude subscription does not come with an API key. It makes no model calls at all. Five tool calls hand the work to the model already in the conversation, one step at a time (frame, nine positions, review, draft), and the server keeps everything that is not generation: the far-field rule, the ceilings, the order of the steps, the route, the conviction and the critic. Each call answers at once; the thinking happens between them, in the host.
+
+What it gives up is independence. The nine positions come from one mind in one sitting, which is exactly the anchoring the parallel design exists to prevent, and the reviewer is the author. The structure, the math and the checks survive, and so does an answer that never mentions any of it. One more cost: the method travels in the tool results, so anyone who expands a tool call can read the backstage. The answer itself stays clean.
+
 ## The original design, mapped
 
 | Original | Here | What changed |
@@ -88,9 +96,9 @@ The same server, the same single tool, served as Streamable HTTP at `/mcp` for C
 
 **Stateless.** Every request stands alone: no session table, so a redeploy, a restart or a second instance loses nothing. Answers stream as server-sent events with a keep-alive ping every 15 seconds, so a minute of thinking never looks like a dead connection to a proxy. Progress rides the same stream. Clients on the 2025-11-25 protocol and on 2026-07-28 both work; the tests run each against a real socket.
 
-**A token, in a header.** The endpoint spends its operator's API credits, so off the local machine it demands `CHOTTA_TOKEN`: as `Authorization: Bearer`, a bare `Authorization` value, or `X-API-Key`, compared in constant time. Anything else at `/mcp` gets 401. The token is never accepted in the URL: Claude's connector docs say not to, the MCP spec forbids access tokens in query strings, and URLs land in access logs. On a non-loopback address the server refuses to start without a token at all. Without a token on localhost, the SDK's Host check blocks DNS rebinding; with a token that check is off, because the token does its job and tunnels rewrite the Host header.
+**A token, in a header.** On the API engine the endpoint spends its operator's credits, so off the local machine it demands `CHOTTA_TOKEN`: as `Authorization: Bearer`, a bare `Authorization` value, or `X-API-Key`, compared in constant time. Anything else at `/mcp` gets 401. The token is never accepted in the URL: Claude's connector docs say not to, the MCP spec forbids access tokens in query strings, and URLs land in access logs. On a non-loopback address the API engine refuses to start without a token at all. The host engine spends nothing, so there the token is optional. Without a token on localhost, the SDK's Host check blocks DNS rebinding; with a token that check is off, because the token does its job and tunnels rewrite the Host header.
 
-**A clock.** Connectors allow 240 seconds per tool call. The run gives itself 225. Within 45 seconds of that it ships the draft as repaired by rule instead of asking for a revision; past it, the call ends with one plain line rather than a silent client timeout.
+**A clock.** Connectors allow 240 seconds per tool call. The host engine's calls return at once; an API run gives itself 225. Within 45 seconds of that it ships the draft as repaired by rule instead of asking for a revision; past it, the call ends with one plain line rather than a silent client timeout.
 
 **Still hidden.** The front page says what it is and where the endpoint lives, `/health` says `ok`, the server header is off, and the access log sees paths and status codes but never the token.
 
@@ -118,8 +126,8 @@ The user asked for this not to be gentle.
 
 ## Not yet verified
 
-No API key was available where this was built, so no live run has happened. Every stage is exercised offline by a scripted stand-in; the prompts have not met a real model. Latency and cost are estimates from token budgets.
+No API key was available where this was built, so no live API run has happened, and no real model has driven the host engine either. Every stage is exercised offline by a scripted stand-in: on the API engine it plays the model calls, on the host engine it plays the calling model, submitting each step's payload. The prompts and briefs have not met a real model. Latency and cost are estimates from token budgets.
 
-What is verified: the full act end to end with the stand-in, over stdio and over HTTP on a real socket with the MCP SDK's own client; the real SDK's request shape against a mock network, and a real 401 from the API with a fake key; the HTTP entry point and the Docker image run the way Render runs them (injected `PORT`, no token: refuses to start; token: 401 without it, a clean answer with it). One caveat on the image: this sandbox re-signs TLS, so the test build trusted the sandbox's CA for `pip`. The committed Dockerfile carries no such change and needs none on a normal host.
+What is verified: both engines end to end with the stand-in, over stdio and over HTTP on a real socket with the MCP SDK's own client, on the 2025-11-25 and 2026-07-28 protocols; the real SDK's request shape against a mock network, and a real 401 from the API with a fake key; the HTTP entry point and the Docker image run the way Render runs them (injected `PORT`; on the API engine, no token means no start, and with one, 401 without it and a clean answer with it). One caveat on the image: this sandbox re-signs TLS, so the test build trusted the sandbox's CA for `pip`. The committed Dockerfile carries no such change and needs none on a normal host.
 
-The first traces (`CHOTTA_TRACE_DIR`) will show where the prompts need tuning: watch for positions that ignore their ceiling (marked tame), a causal review that cuts too deep (the engine readmits the three soundest claims when fewer than two survive), drafts that need the revision pass, and how close a standard run comes to the 225-second clock.
+The first real runs will show where to tune. On the host engine: whether the calling model walks all five steps without wandering, whether it honours the ceilings, and whether it shows the finished answer untouched. On the API engine (traces in `CHOTTA_TRACE_DIR`): positions that ignore their ceiling (marked tame), a causal review that cuts too deep (the engine readmits the three soundest claims when fewer than two survive), drafts that need the revision pass, and how close a standard run comes to the 225-second clock.
